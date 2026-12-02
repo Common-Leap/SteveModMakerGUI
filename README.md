@@ -10,7 +10,7 @@ I assume we are all responsible adults capable of making our own moral descision
 
 # SteveModMaker
 
-Current release: `v1.2.3`
+Current release: `v1.2.4`
 
 Generate Steve mods for Super Smash Bros. Ultimate from Minecraft skins.
 
@@ -43,7 +43,7 @@ Download prebuilt files from Releases:
 4. Keep all `.exe` and `.dll` files together in the same folder.
 
 Enable **Add Minecraft Cape** to choose any bundled official cape, use the cape
-equipped by a Minecraft username, or browse for a custom 64x32 cape PNG.
+equipped by a Minecraft username, or browse for a custom cape PNG.
 
 CLI usage example:
 
@@ -84,7 +84,7 @@ SteveModMaker --skin-file <skin_png_path> [options] <slot_number> [arm_type]
 - `--special-message` / `-m` (optional): Boxing Ring message text; if omitted, username is used
 - `--cape`: add the username's current Minecraft cape using a separate cape-enabled model template
 - `--cape-official <id>`: add one of the bundled official Minecraft capes
-- `--cape-file <cape_png_path>`: add a local Minecraft cape atlas; accepts the standard 64x32 PNG or an integer-scaled equivalent
+- `--cape-file <cape_png_path>`: add a local Minecraft cape texture: 64x32, 46x22 (OptiFine), 22x17, or a whole-number multiple of one of these
 - `--render-png <png_path>`: write the same cape-aware Character Select Screen render used for `chara_3` as a PNG
 - `--list-capes`: print the IDs accepted by `--cape-official`
 - `player_name` and `special_message` must use printable ASCII only
@@ -106,7 +106,9 @@ Examples:
 ./SteveModMaker --skin-file ./my_skin.png --player-name Steve --cape-file ./my_cape.png 1
 ```
 
-Minecraft capes use a 64x32 texture atlas. The generated cape keeps Minecraft's 10x16x1 model proportions and maps the decorated outside face at `(12,1)`, plus the side and bottom faces, to their standard atlas locations. Cape mode can use the username's equipped cape, any bundled official texture, or a custom PNG. It writes the cape model, swappable `cape.nutexb` texture, swing-motion files, and the ARCropolis configuration required to register the added files. In Character Select Screen artwork, the cape is attached at the upper back and rendered behind the entire front-facing character; only the part that extends beyond the character's silhouette is visible. Steve's Elytra uses the same atlas during recovery; the back cape is hidden while the Elytra is attached and returns when recovery ends. Without a cape option, the original output layout and model template are unchanged.
+Minecraft capes use a 64x32 texture atlas. The generated cape keeps Minecraft's 10x16x1 model proportions and uses the standard atlas layout: the decorated face at `(1,1)` faces backward, and the face at `(12,1)` rests against Steve's back. Cape mode can use the username's equipped cape, any bundled official texture, or a custom PNG. It writes the cape model, swappable `cape.nutexb` texture, swing-motion files, and the ARCropolis configuration required to register the added files. In Character Select Screen artwork, the cape hangs from the upper back with Minecraft's 6-degree tilt, drawn with the same perspective as the body, so only the part that extends past the character's silhouette shows. Steve's Elytra uses the same atlas during recovery; the back cape is hidden while the Elytra is attached and returns when recovery ends. A 22x17 cape file has no Elytra part, so Steve keeps the standard Elytra. Without a cape option, the original output layout and model template are unchanged.
+
+Skins can be 64x64, legacy 64x32, or HD multiples of either, in 8-bit or 16-bit PNG. Legacy skins are converted the way Minecraft converts them, including hiding a hat layer that has no transparent pixels. When the skin comes from a username, the arm model follows the player's choice in Minecraft.
 
 Model-bound skin, cape, and Elytra textures receive the same anti-glare color treatment before sRGB encoding. Original colors remain unchanged in the cape selector and Character Select Screen artwork.
 
@@ -495,6 +497,10 @@ Then run:
 ```powershell
 .\release-msvc-unified\Release\SteveModMakerGUI.exe
 ```
+
+### The character select screen still says "Steve"
+
+The names and Boxing Ring message come from `ui/message/msg_name.xmsbt` and `ui/param/database/ui_chara_db.prcx`. Both need a current ARCropolis. Check that the generated folder sits directly in `ultimate/mods/` (not one folder deeper) and that no other mod for the same Steve slot is enabled. The Boxing Ring message appears on the stage's screen during a match intro, which Training mode skips.
 
 ### GUI cannot find CLI
 

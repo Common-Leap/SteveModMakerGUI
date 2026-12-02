@@ -272,7 +272,7 @@ BNTX::BNTX(cv::Mat& mat, const std::string& name) {
 
 }
 
-bool BNTX::Write(const std::string& path) {
+bool BNTX::Write(const std::filesystem::path& path) {
 	std::cout << "[SteveModMaker::BNTX::Write] Writing image to BNTX..." << std::endl;
 	std::ofstream file(path, std::ios::out | std::ios::binary);
 	if (!file) {

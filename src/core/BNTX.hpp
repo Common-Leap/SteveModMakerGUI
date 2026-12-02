@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <iostream>
 #include <opencv2/opencv.hpp>
 
@@ -182,5 +183,5 @@ private:
 public:
     BNTX(cv::Mat& mat, const std::string& name);
 
-    bool Write(const std::string& path);
+    bool Write(const std::filesystem::path& path);
 };

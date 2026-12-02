@@ -1,5 +1,8 @@
 #include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <iterator>
+#include <utility>
 #include <cctype>
 #include <iostream>
 #include <array>
@@ -23,6 +26,15 @@
 #include "MsgNameTemplate.hpp"
 #include "RenderLighting.hpp"
 #include "UiCharaDbTemplate.hpp"
+#include "Utf8Path.hpp"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 namespace {
 
@@ -156,7 +168,7 @@ bool IsSafeRelativeOutputPath(const std::string& value) {
 		return false;
 	}
 
-	const std::filesystem::path path(value);
+	const std::filesystem::path path = PathFromUtf8(value);
 	if (path.empty() || path.is_absolute() || path.has_root_name() || path.has_root_directory()) {
 		return false;
 	}
@@ -185,12 +197,13 @@ std::u16string EscapeXmlText(const std::u16string& input) {
 	return escaped;
 }
 
-bool WriteRenderPng(const cv::Mat& render, const std::filesystem::path& output_path) {
+bool WriteRenderPng(const cv::Mat& render, const std::string& output_path_utf8) {
+	const std::filesystem::path output_path = PathFromUtf8(output_path_utf8);
 	if (render.empty() || render.type() != CV_8UC4 || output_path.empty()) {
 		return false;
 	}
 
-	std::string extension = output_path.extension().string();
+	std::string extension = PathToUtf8(output_path.extension());
 	std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char ch) {
 		return static_cast<char>(std::tolower(ch));
 	});
@@ -200,9 +213,12 @@ bool WriteRenderPng(const cv::Mat& render, const std::filesystem::path& output_p
 
 	const std::filesystem::path parent = output_path.parent_path();
 	if (!parent.empty()) {
-		std::filesystem::create_directories(parent);
+		std::error_code error;
+		std::filesystem::create_directories(parent, error);
 	}
-	return cv::imwrite(output_path.string(), render);
+	// cv::imwrite cannot open non-ASCII paths on Windows.
+	std::vector<unsigned char> encoded;
+	return cv::imencode(".png", render, encoded) && WriteFileBytes(output_path, encoded);
 }
 
 std::u16string AsciiUpper(const std::u16string& input) {
@@ -282,21 +298,42 @@ bool WriteMsgNameTemplate(
 		text.insert(closing_tag_pos, chr3_entry);
 	}
 
-	// These values are inserted into XML text nodes. Escape them first so a
-	// local display name such as "A&B" cannot make msg_name.xmsbt malformed.
-	const std::u16string username_u16 = AsciiBytesToUtf16(username);
-	const std::u16string message_u16 = AsciiBytesToUtf16(special_message.empty() ? username : special_message);
+	// Point the template's entry labels at this slot's message index before
+	// any user text is inserted, so that text is never rewritten.
 	const std::u16string slot_code_u16 = AsciiBytesToUtf16(msg_slot_code);
 	const std::u16string slot_label_suffix = AsciiBytesToUtf16("_" + msg_slot_code + "_pickel\"");
-	ReplaceAll(text, u"USERNAME", EscapeXmlText(AsciiUpper(username_u16)));
-	ReplaceAll(text, u"Username", EscapeXmlText(AsciiCapitalized(username_u16)));
-	ReplaceAll(text, u"username", EscapeXmlText(AsciiLower(username_u16)));
-	ReplaceAll(text, u"Special-Message", EscapeXmlText(message_u16));
-	// Only msg_name.xmsbt slot labels use this custom slot mapping.
 	ReplaceAll(text, u"0x", slot_code_u16);
 	ReplaceAll(text, u"0X", slot_code_u16);
 	ReplaceAll(text, u"_00_pickel\"", slot_label_suffix);
 	ReplaceAll(text, u"_02_pickel\"", slot_label_suffix);
+
+	// These values are inserted into XML text nodes. Escape them first so a
+	// local display name such as "A&B" cannot make msg_name.xmsbt malformed.
+	const std::u16string username_u16 = AsciiBytesToUtf16(username);
+	const std::u16string message_u16 = AsciiBytesToUtf16(special_message.empty() ? username : special_message);
+	const std::pair<std::u16string, std::u16string> placeholders[] = {
+		{ u"Special-Message", EscapeXmlText(message_u16) },
+		{ u"USERNAME", EscapeXmlText(AsciiUpper(username_u16)) },
+		{ u"Username", EscapeXmlText(AsciiCapitalized(username_u16)) },
+		{ u"username", EscapeXmlText(AsciiLower(username_u16)) },
+	};
+	std::u16string filled;
+	filled.reserve(text.size());
+	for (std::size_t pos = 0; pos < text.size();) {
+		bool replaced = false;
+		for (const auto& [placeholder, value] : placeholders) {
+			if (text.compare(pos, placeholder.size(), placeholder) == 0) {
+				filled += value;
+				pos += placeholder.size();
+				replaced = true;
+				break;
+			}
+		}
+		if (!replaced) {
+			filled.push_back(text[pos++]);
+		}
+	}
+	text = std::move(filled);
 
 	std::vector<std::uint8_t> output_bytes;
 	output_bytes.reserve((has_utf16le_bom ? 2U : 0U) + text.size() * 2U);
@@ -369,70 +406,160 @@ struct RenderCompositionInputs {
 	cv::Mat layerleftlegfront;
 };
 
+struct ModelToRenderProjection {
+	cv::Matx34d matrix;
+
+	cv::Point2f Project(const cv::Point3d& point) const {
+		const cv::Vec3d projected = matrix * cv::Vec4d(point.x, point.y, point.z, 1.0);
+		return cv::Point2f(
+			static_cast<float>(projected[0] / projected[2]),
+			static_cast<float>(projected[1] / projected[2])
+		);
+	}
+
+	cv::Point3d CameraCenter() const {
+		cv::Mat null_space;
+		cv::SVD::solveZ(cv::Mat(matrix), null_space);
+		return cv::Point3d(
+			null_space.at<double>(0) / null_space.at<double>(3),
+			null_space.at<double>(1) / null_space.at<double>(3),
+			null_space.at<double>(2) / null_space.at<double>(3)
+		);
+	}
+};
+
+// Recovers the camera used by the character render from the corners that the
+// body, head, and legs are warped to in CreateRender. Model space uses
+// Minecraft pixels: x toward the character's left, y up from the feet, and z
+// toward the viewer, so the body's front face sits at z = 2. The arms are left
+// out because their placement differs between the classic and slim models.
+ModelToRenderProjection FitRenderProjection() {
+	struct Correspondence {
+		cv::Point3d model;
+		cv::Point2d render;
+	};
+	const Correspondence correspondences[] = {
+		// Body front and right side.
+		{{-4, 24, 2}, {325, 526}}, {{4, 24, 2}, {725, 532}}, {{4, 12, 2}, {722, 1175}}, {{-4, 12, 2}, {326, 1194}},
+		{{-4, 24, -2}, {252, 534}}, {{-4, 24, 2}, {325, 526}}, {{-4, 12, 2}, {326, 1196}}, {{-4, 12, -2}, {249, 1167}},
+		// Head front and right side.
+		{{-4, 32, 4}, {366, 59}}, {{4, 32, 4}, {776, 86}}, {{4, 24, 4}, {774, 529}}, {{-4, 24, 4}, {368, 521}},
+		{{-4, 32, -4}, {210, 119}}, {{-4, 32, 4}, {366, 59}}, {{-4, 24, 4}, {368, 521}}, {{-4, 24, -4}, {212, 537}},
+		// Leg fronts and the right leg's side.
+		{{-4, 12, 2}, {327, 1194}}, {{0, 12, 2}, {528, 1184}}, {{0, 0, 2}, {519, 1825}}, {{-4, 0, 2}, {320, 1846}},
+		{{-4, 12, -2}, {249, 1161}}, {{-4, 12, 2}, {327, 1194}}, {{-4, 0, 2}, {320, 1846}}, {{-4, 0, -2}, {244, 1793}},
+		{{0, 12, 2}, {528, 1184}}, {{4, 12, 2}, {722, 1175}}, {{4, 0, 2}, {720, 1801}}, {{0, 0, 2}, {529, 1824}},
+	};
+
+	// Direct linear transform: each correspondence contributes two rows.
+	cv::Mat system(static_cast<int>(std::size(correspondences)) * 2, 12, CV_64F, cv::Scalar(0));
+	int row = 0;
+	for (const Correspondence& c : correspondences) {
+		const double model[4] = { c.model.x, c.model.y, c.model.z, 1.0 };
+		double* first = system.ptr<double>(row++);
+		double* second = system.ptr<double>(row++);
+		for (int i = 0; i < 4; ++i) {
+			first[i] = model[i];
+			first[8 + i] = -c.render.x * model[i];
+			second[4 + i] = model[i];
+			second[8 + i] = -c.render.y * model[i];
+		}
+	}
+
+	cv::Mat solution;
+	cv::SVD::solveZ(system, solution);
+	ModelToRenderProjection projection;
+	for (int i = 0; i < 12; ++i) {
+		projection.matrix(i / 4, i % 4) = solution.at<double>(i);
+	}
+	return projection;
+}
+
 cv::Mat CreateCapeRenderLayer(const cv::Mat& cape) {
 	if (cape.empty() || cape.type() != CV_8UC4 ||
 		!CapeLayout::HasRequiredFaceBounds(cape.cols, cape.rows)) {
 		return cv::Mat();
 	}
 
-	auto warp_face = [&](cv::Rect atlas_rect, const std::array<cv::Point2f, 4>& quad, double gain) {
-		cv::Mat face = cape(atlas_rect).clone();
-		cv::resize(face, face, cv::Size(1000, 1600), 0, 0, cv::INTER_NEAREST);
-		for (int y = 0; y < face.rows; ++y) {
-			cv::Vec4b* row = face.ptr<cv::Vec4b>(y);
-			for (int x = 0; x < face.cols; ++x) {
-				for (int channel = 0; channel < 3; ++channel) {
-					row[x][channel] = cv::saturate_cast<uint8_t>(row[x][channel] * gain);
-				}
-			}
-		}
-		RenderPerspectiveTransformation(
-			quad[0].x, quad[0].y,
-			quad[1].x, quad[1].y,
-			quad[2].x, quad[2].y,
-			quad[3].x, quad[3].y,
-			PartSize::Cape,
-			face
+	const ModelToRenderProjection projection = FitRenderProjection();
+	const cv::Point3d camera = projection.CameraCenter();
+
+	// Minecraft hangs the 10x16x1 cape from the top of the back and tilts it
+	// 6 degrees away from a standing player. `down` runs from the shoulders to
+	// the hem and `back` from the body's back plane to the cape's outside.
+	constexpr double kTiltRadians = 6.0 * CV_PI / 180.0;
+	auto cape_point = [&](double x, double down, double back) {
+		return cv::Point3d(
+			x,
+			24.0 - down * std::cos(kTiltRadians) - back * std::sin(kTiltRadians),
+			-2.0 - back * std::cos(kTiltRadians) - down * std::sin(kTiltRadians)
 		);
-		return face;
 	};
 
-	// Minecraft's cape is a 10x16x1 box attached to the upper back. The top stays
-	// fixed behind the shoulders while the lower edge swings only slightly left.
-	// The side and bottom quads expose the box's depth, and the character is
-	// composited afterward, so the cape can never cover the chest.
-	const std::array<cv::Point2f, 4> outside_quad = {{
-		{250.0f, 520.0f}, {750.0f, 527.0f},
-		{730.0f, 1450.0f}, {230.0f, 1443.0f}
-	}};
-	const std::array<cv::Point2f, 4> side_quad = {{
-		{220.0f, 528.0f}, {250.0f, 520.0f},
-		{230.0f, 1443.0f}, {200.0f, 1451.0f}
-	}};
-	const std::array<cv::Point2f, 4> bottom_quad = {{
-		{200.0f, 1451.0f}, {700.0f, 1458.0f},
-		{730.0f, 1450.0f}, {230.0f, 1443.0f}
-	}};
+	struct CapeFace {
+		// Corners in texture order: top-left, top-right, bottom-right, bottom-left.
+		std::array<cv::Point3d, 4> corners;
+		cv::Rect atlas_rect;
+		double gain;
+	};
+	// Faces that can point toward the camera. The inside face is the one the
+	// game shows against the character's back; it is shaded as if in the
+	// body's shadow. The character's right edge uses the atlas column at x=11.
+	const double half_width = CapeLayout::kFaceWidth / 2.0;
+	const double length = CapeLayout::kFaceHeight;
+	const double depth = CapeLayout::kModelDepth;
+	const CapeFace faces[] = {
+		{
+			{ cape_point(-half_width, 0, 0), cape_point(half_width, 0, 0),
+			  cape_point(half_width, length, 0), cape_point(-half_width, length, 0) },
+			cv::Rect(CapeLayout::kInsideX, CapeLayout::kInsideY, CapeLayout::kFaceWidth, CapeLayout::kFaceHeight),
+			0.78
+		},
+		{
+			{ cape_point(-half_width, 0, depth), cape_point(-half_width, 0, 0),
+			  cape_point(-half_width, length, 0), cape_point(-half_width, length, depth) },
+			cv::Rect(CapeLayout::kRightSideX, CapeLayout::kRightSideY, 1, CapeLayout::kFaceHeight),
+			0.62
+		},
+		{
+			{ cape_point(half_width, 0, 0), cape_point(half_width, 0, depth),
+			  cape_point(half_width, length, depth), cape_point(half_width, length, 0) },
+			cv::Rect(CapeLayout::kLeftSideX, CapeLayout::kLeftSideY, 1, CapeLayout::kFaceHeight),
+			0.62
+		},
+		{
+			{ cape_point(-half_width, length, 0), cape_point(half_width, length, 0),
+			  cape_point(half_width, length, depth), cape_point(-half_width, length, depth) },
+			cv::Rect(CapeLayout::kBottomX, CapeLayout::kBottomY, CapeLayout::kFaceWidth, 1),
+			0.50
+		},
+	};
 
-	cv::Mat layer(1864, 968, CV_8UC4, cv::Scalar(0, 0, 0, 0));
-	cv::Mat side = warp_face(
-		cv::Rect(CapeLayout::kSideX, CapeLayout::kSideY, 1, CapeLayout::kFaceHeight),
-		side_quad,
-		0.72
-	);
-	cv::Mat decorated_face = warp_face(
-		cv::Rect(CapeLayout::kOutsideX, CapeLayout::kOutsideY, CapeLayout::kFaceWidth, CapeLayout::kFaceHeight),
-		outside_quad,
-		0.90
-	);
-	cv::Mat bottom = warp_face(
-		cv::Rect(CapeLayout::kBottomX, CapeLayout::kBottomY, CapeLayout::kFaceWidth, 1),
-		bottom_quad,
-		0.60
-	);
-	OverlayImage(layer, side, cv::Point(0, 0));
-	OverlayImage(layer, decorated_face, cv::Point(0, 0));
-	OverlayImage(layer, bottom, cv::Point(0, 0));
+	cv::Mat layer(CANVAS_SIZE, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+	for (const CapeFace& face : faces) {
+		// Skip faces that point away from the camera.
+		const cv::Point3d edge_u = face.corners[1] - face.corners[0];
+		const cv::Point3d edge_v = face.corners[3] - face.corners[0];
+		const cv::Point3d outward = edge_v.cross(edge_u);
+		if (outward.dot(camera - face.corners[0]) <= 0.0) {
+			continue;
+		}
+
+		cv::Mat texture = cape(face.atlas_rect).clone();
+		cv::resize(texture, texture, cv::Size(1000, 1600), 0, 0, cv::INTER_NEAREST);
+		texture.forEach<cv::Vec4b>([&](cv::Vec4b& pixel, const int*) {
+			for (int channel = 0; channel < 3; ++channel) {
+				pixel[channel] = cv::saturate_cast<uint8_t>(pixel[channel] * face.gain);
+			}
+		});
+
+		const cv::Point2f tl = projection.Project(face.corners[0]);
+		const cv::Point2f tr = projection.Project(face.corners[1]);
+		const cv::Point2f br = projection.Project(face.corners[2]);
+		const cv::Point2f bl = projection.Project(face.corners[3]);
+		RenderPerspectiveTransformation(tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y, PartSize::Cape, texture);
+		OverlayImage(layer, texture, cv::Point(0, 0));
+	}
 	return layer;
 }
 
@@ -680,7 +807,7 @@ cv::Mat CreateRender(cv::Mat& skin, bool model, const cv::Mat& cape) {
 	}
 }
 
-int main(int argc, char* argv[]) {
+int RunCli(int argc, char* argv[]) {
 
 	auto print_usage = []() {
 		std::cout << "Usage:" << std::endl;
@@ -970,17 +1097,18 @@ int main(int argc, char* argv[]) {
 		std::string C0X(buffer);
 		std::filesystem::path output_root = ".";
 		if (!patch_subdir.empty()) {
-			output_root /= patch_subdir;
+			output_root /= PathFromUtf8(patch_subdir);
 		}
 
 		cv::Mat skin;
+		bool profile_slim_model = false;
 		if (use_skin_file) {
 			std::cout << "[SteveModMaker::Main] Loading skin file: " << skin_source << std::endl;
 			skin = LoadSkinFromFile(skin_source);
 		}
 		else {
 			std::cout << "[SteveModMaker::Main] Downloading skin for " << skin_source << "..." << std::endl;
-			skin = DownloadSkin(skin_source);
+			skin = DownloadSkin(skin_source, &profile_slim_model);
 		}
 		if (skin.empty()) {
 			std::cerr << "[SteveModMaker::Main] Failed to load skin input" << std::endl;
@@ -1019,7 +1147,7 @@ int main(int argc, char* argv[]) {
 		}
 
 		std::cout << "[SteveModMaker::Main] Determining player model..." << std::endl;
-		bool model = DetectSlimModelFromSkin(skin);
+		bool model = use_skin_file ? DetectSlimModelFromSkin(skin) : profile_slim_model;
 		std::string arm_type = model ? "small" : "big";
 
 		if (!forced_arm.empty()) {
@@ -1039,11 +1167,25 @@ int main(int argc, char* argv[]) {
 			}
 		}
 		else {
-			std::cout << "[SteveModMaker::Main] Auto-detected " << arm_type << " arms template from skin texture" << std::endl;
+			std::cout << "[SteveModMaker::Main] Auto-detected " << arm_type << " arms template from "
+				<< (use_skin_file ? "skin texture" : "Minecraft profile") << std::endl;
 		}
 
 		if (player_name.empty() && !player_name_option_seen) {
-			player_name = use_skin_file ? std::filesystem::path(skin_source).stem().string() : skin_source;
+			if (use_skin_file) {
+				// Keep only the printable ASCII characters of the file name.
+				for (const char ch : PathToUtf8(PathFromUtf8(skin_source).stem())) {
+					if (ch >= 0x20 && ch <= 0x7E) {
+						player_name.push_back(ch);
+					}
+				}
+				if (player_name.find_first_not_of(' ') == std::string::npos) {
+					player_name = "Steve";
+				}
+			}
+			else {
+				player_name = skin_source;
+			}
 		}
 		if (player_name.empty() || player_name.find_first_not_of(' ') == std::string::npos) {
 			std::cerr << "[SteveModMaker::Main] Error: Player name cannot be empty" << std::endl;
@@ -1193,7 +1335,7 @@ int main(int argc, char* argv[]) {
 			OverlayImage(chara_0, render_cpy, cv::Point(-25, -2));
 
 			BNTX bntx(chara_0, "chara_0_pickel_" + C0X);
-			if (!bntx.Write((output_root / "ui/replace_patch/chara/chara_0" / ("chara_0_pickel_" + C0X + ".bntx")).string())) {
+			if (!bntx.Write(output_root / "ui/replace_patch/chara/chara_0" / ("chara_0_pickel_" + C0X + ".bntx"))) {
 				std::cerr << "[SteveModMaker::Main] Error: Failed to write chara_0 BNTX" << std::endl;
 				return -1;
 			}
@@ -1204,7 +1346,7 @@ int main(int argc, char* argv[]) {
 			cv::resize(base_render, render_cpy, cv::Size(280, 540), 0, 0, cv::INTER_LANCZOS4);
 			OverlayImage(chara_1, render_cpy, cv::Point(93, 63));
 			BNTX bntx(chara_1, "chara_1_pickel_" + C0X);
-			if (!bntx.Write((output_root / "ui/replace_patch/chara/chara_1" / ("chara_1_pickel_" + C0X + ".bntx")).string())) {
+			if (!bntx.Write(output_root / "ui/replace_patch/chara/chara_1" / ("chara_1_pickel_" + C0X + ".bntx"))) {
 				std::cerr << "[SteveModMaker::Main] Error: Failed to write chara_1 BNTX" << std::endl;
 				return -1;
 			}
@@ -1218,7 +1360,7 @@ int main(int argc, char* argv[]) {
 			cv::resize(head, head_scaled, cv::Size(45, 45), 0, 0, cv::INTER_NEAREST);
 			OverlayImage(chara_2, head_scaled, cv::Point(10, 9));
 			BNTX bntx(chara_2, "chara_2_pickel_" + C0X);
-			if (!bntx.Write((output_root / "ui/replace_patch/chara/chara_2" / ("chara_2_pickel_" + C0X + ".bntx")).string())) {
+			if (!bntx.Write(output_root / "ui/replace_patch/chara/chara_2" / ("chara_2_pickel_" + C0X + ".bntx"))) {
 				std::cerr << "[SteveModMaker::Main] Error: Failed to write chara_2 BNTX" << std::endl;
 				return -1;
 			}
@@ -1226,7 +1368,7 @@ int main(int argc, char* argv[]) {
 		std::cout << "[SteveModMaker::Main] Creating chara_3 image..." << std::endl;
 		{ // chara_3
 			BNTX bntx(base_render, "chara_3_pickel_" + C0X);
-			if (!bntx.Write((output_root / "ui/replace_patch/chara/chara_3" / ("chara_3_pickel_" + C0X + ".bntx")).string())) {
+			if (!bntx.Write(output_root / "ui/replace_patch/chara/chara_3" / ("chara_3_pickel_" + C0X + ".bntx"))) {
 				std::cerr << "[SteveModMaker::Main] Error: Failed to write chara_3 BNTX" << std::endl;
 				return -1;
 			}
@@ -1239,7 +1381,7 @@ int main(int argc, char* argv[]) {
 			Chara4Mask(chara_4, chara_4_mask);
 
 			BNTX bntx(chara_4, "chara_4_pickel_" + C0X);
-			if (!bntx.Write((output_root / "ui/replace_patch/chara/chara_4" / ("chara_4_pickel_" + C0X + ".bntx")).string())) {
+			if (!bntx.Write(output_root / "ui/replace_patch/chara/chara_4" / ("chara_4_pickel_" + C0X + ".bntx"))) {
 				std::cerr << "[SteveModMaker::Main] Error: Failed to write chara_4 BNTX" << std::endl;
 				return -1;
 			}
@@ -1253,7 +1395,7 @@ int main(int argc, char* argv[]) {
 			OverlayImage(chara_6, render_cpy, cv::Point(-150, -110));
 
 		 	BNTX bntx(chara_6, "chara_6_pickel_" + C0X);
-			if (!bntx.Write((output_root / "ui/replace_patch/chara/chara_6" / ("chara_6_pickel_" + C0X + ".bntx")).string())) {
+			if (!bntx.Write(output_root / "ui/replace_patch/chara/chara_6" / ("chara_6_pickel_" + C0X + ".bntx"))) {
 				std::cerr << "[SteveModMaker::Main] Error: Failed to write chara_6 BNTX" << std::endl;
 				return -1;
 			}
@@ -1283,16 +1425,27 @@ int main(int argc, char* argv[]) {
 				std::cerr << "[SteveModMaker::Main] Error: Failed to write cape texture" << std::endl;
 				return -1;
 			}
-			std::cout << "[SteveModMaker::Main] Wrote swappable Minecraft cape texture: " << output_cape << std::endl;
+			std::cout << "[SteveModMaker::Main] Wrote swappable Minecraft cape texture: " << PathToUtf8(output_cape) << std::endl;
 
+			// Cape files saved without the Elytra part (22x17) would make the
+			// Elytra invisible, so Steve keeps the standard one in that case.
 			const std::filesystem::path output_wing = output_root / "fighter/pickel/model/wing" / ("c" + C0X) / "def_wing_001_col.nutexb";
-			std::filesystem::create_directories(output_wing.parent_path());
-			NUTEXB generated_wing("def_wing_001_col", model_cape, NUTEXBFormat::R8G8B8A8_SRGB);
-			if (!generated_wing.Save(output_wing, 0)) {
-				std::cerr << "[SteveModMaker::Main] Error: Failed to write Elytra texture" << std::endl;
-				return -1;
+			cv::Mat elytra_alpha;
+			cv::extractChannel(cape(cv::Rect(22, 0, 24, 22)), elytra_alpha, 3);
+			if (cv::countNonZero(elytra_alpha) == 0) {
+				std::error_code ignored;
+				std::filesystem::remove(output_wing, ignored);
+				std::cout << "[SteveModMaker::Main] The cape texture has no Elytra part; keeping Steve's standard Elytra." << std::endl;
 			}
-			std::cout << "[SteveModMaker::Main] Applied the selected cape atlas to Steve's Elytra: " << output_wing << std::endl;
+			else {
+				std::filesystem::create_directories(output_wing.parent_path());
+				NUTEXB generated_wing("def_wing_001_col", model_cape, NUTEXBFormat::R8G8B8A8_SRGB);
+				if (!generated_wing.Save(output_wing, 0)) {
+					std::cerr << "[SteveModMaker::Main] Error: Failed to write Elytra texture" << std::endl;
+					return -1;
+				}
+				std::cout << "[SteveModMaker::Main] Applied the selected cape atlas to Steve's Elytra: " << PathToUtf8(output_wing) << std::endl;
+			}
 		}
 
 	std::cout << "[SteveModMaker::Main] Done!" << std::endl;
@@ -1306,3 +1459,40 @@ int main(int argc, char* argv[]) {
 	}
 	
 }
+
+#ifdef _WIN32
+// Windows passes main() its arguments in the ANSI code page, which cannot
+// represent every file name. Rebuild them from the wide command line as UTF-8.
+int main() {
+	int wide_argc = 0;
+	LPWSTR* wide_argv = CommandLineToArgvW(GetCommandLineW(), &wide_argc);
+	if (wide_argv == nullptr) {
+		std::cerr << "Error: Unable to read the command line" << std::endl;
+		return -1;
+	}
+
+	std::vector<std::string> utf8_args;
+	utf8_args.reserve(static_cast<std::size_t>(wide_argc));
+	for (int i = 0; i < wide_argc; ++i) {
+		const int size = WideCharToMultiByte(CP_UTF8, 0, wide_argv[i], -1, nullptr, 0, nullptr, nullptr);
+		std::string arg(size > 0 ? static_cast<std::size_t>(size) : 1U, '\0');
+		if (size > 0) {
+			WideCharToMultiByte(CP_UTF8, 0, wide_argv[i], -1, arg.data(), size, nullptr, nullptr);
+		}
+		arg.resize(std::strlen(arg.c_str()));
+		utf8_args.push_back(std::move(arg));
+	}
+	LocalFree(wide_argv);
+
+	std::vector<char*> argv;
+	for (std::string& arg : utf8_args) {
+		argv.push_back(arg.data());
+	}
+	argv.push_back(nullptr);
+	return RunCli(wide_argc, argv.data());
+}
+#else
+int main(int argc, char* argv[]) {
+	return RunCli(argc, argv);
+}
+#endif

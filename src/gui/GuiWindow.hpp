@@ -5,6 +5,7 @@
 #include <QWidget>
 
 class QComboBox;
+class QFormLayout;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
@@ -22,10 +23,14 @@ public:
 private:
 	void StartGeneration();
 	void UpdateSourceModeUi();
+	void SetRowVisible(QWidget* field, bool visible);
 	void SetBusy(bool busy);
 	void AppendLog(const QString& message);
 	QString ResolveCliExecutable() const;
 
+	QFormLayout* settings_layout_ = nullptr;
+	QWidget* skin_file_row_ = nullptr;
+	QWidget* cape_file_row_ = nullptr;
 	QComboBox* source_mode_input_;
 	QLineEdit* username_input_;
 	QLineEdit* skin_file_input_;

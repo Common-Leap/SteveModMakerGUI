@@ -10,6 +10,7 @@
 #include "EmbeddedAssets.hpp"
 #include "ImageUtils.hpp"
 #include "MinecraftSkinUtil.hpp"
+#include "Utf8Path.hpp"
 
 namespace {
 
@@ -17,11 +18,17 @@ constexpr long kCurlConnectTimeoutSec = 15L;
 constexpr long kCurlTotalTimeoutSec = 60L;
 constexpr const char* kCurlUserAgent = "SteveModMaker/1.0";
 
-bool TryConvertToBGRA(const cv::Mat& input, cv::Mat& output) {
-	if (input.empty()) {
+bool TryConvertToBGRA(const cv::Mat& raw_input, cv::Mat& output) {
+	if (raw_input.empty()) {
 		return false;
 	}
-	if (input.depth() != CV_8U) {
+
+	// 16-bit PNGs are valid skins; reduce them to 8 bits per channel first.
+	cv::Mat input = raw_input;
+	if (input.depth() == CV_16U) {
+		input.convertTo(input, CV_8U, 1.0 / 257.0);
+	}
+	else if (input.depth() != CV_8U) {
 		return false;
 	}
 
@@ -32,12 +39,31 @@ bool TryConvertToBGRA(const cv::Mat& input, cv::Mat& output) {
 	case 3:
 		cv::cvtColor(input, output, cv::COLOR_BGR2BGRA);
 		return true;
+	case 2: {
+		// Gray + alpha.
+		std::vector<cv::Mat> planes;
+		cv::split(input, planes);
+		output.create(input.size(), CV_8UC4);
+		const cv::Mat merged[] = { planes[0], planes[0], planes[0], planes[1] };
+		cv::merge(merged, 4, output);
+		return true;
+	}
 	case 1:
 		cv::cvtColor(input, output, cv::COLOR_GRAY2BGRA);
 		return true;
 	default:
 		return false;
 	}
+}
+
+// Returns the integer scale when `image` is exactly `base_width` x
+// `base_height` multiplied by a whole number, or 0 otherwise.
+int IntegerScaleOf(const cv::Mat& image, int base_width, int base_height) {
+	if (image.cols < base_width || image.cols % base_width != 0) {
+		return 0;
+	}
+	const int scale = image.cols / base_width;
+	return image.rows == base_height * scale ? scale : 0;
 }
 
 cv::Mat NormalizeSkinForTool(const cv::Mat& raw_skin, const std::string& source_label) {
@@ -76,30 +102,41 @@ cv::Mat NormalizeCapeForTool(const cv::Mat& raw_cape, const std::string& source_
 		return cv::Mat();
 	}
 
-	// Minecraft cape files use a 64x32 atlas. The decorated outside is the
-	// 10x16-pixel face at atlas coordinates x=12..21, y=1..16. The adjacent
-	// x=1..10 face is the inside of the worn cape.
-	if (cape_bgra.cols == CapeLayout::kAtlasWidth && cape_bgra.rows == CapeLayout::kAtlasHeight) {
-		return cape_bgra;
-	}
+	// Minecraft cape files use a 64x32 atlas; see CapeLayout.hpp. Older cape files store only
+	// the cape (22x17) or the cape plus Elytra (46x22) in the atlas's top-left
+	// corner; integer-scaled copies of all three layouts are common too.
+	struct CapeFileLayout {
+		int width;
+		int height;
+	};
+	constexpr CapeFileLayout layouts[] = {
+		{ CapeLayout::kAtlasWidth, CapeLayout::kAtlasHeight },
+		{ 46, 22 },
+		{ 22, 17 },
+	};
+	for (const CapeFileLayout& layout : layouts) {
+		const int scale = IntegerScaleOf(cape_bgra, layout.width, layout.height);
+		if (scale == 0) {
+			continue;
+		}
 
-	// Preserve pixel-art edges when accepting an integer-scaled cape atlas.
-	if (cape_bgra.cols == cape_bgra.rows * 2 && cape_bgra.cols % CapeLayout::kAtlasWidth == 0) {
-		cv::Mat resized;
-		cv::resize(
-			cape_bgra,
-			resized,
-			cv::Size(CapeLayout::kAtlasWidth, CapeLayout::kAtlasHeight),
-			0,
-			0,
-			cv::INTER_NEAREST
-		);
-		return resized;
+		cv::Mat unscaled = cape_bgra;
+		if (scale > 1) {
+			// Preserve pixel-art edges.
+			cv::resize(cape_bgra, unscaled, cv::Size(layout.width, layout.height), 0, 0, cv::INTER_NEAREST);
+		}
+		if (layout.width == CapeLayout::kAtlasWidth) {
+			return unscaled;
+		}
+
+		cv::Mat atlas(CapeLayout::kAtlasHeight, CapeLayout::kAtlasWidth, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+		unscaled.copyTo(atlas(cv::Rect(0, 0, layout.width, layout.height)));
+		return atlas;
 	}
 
 	std::cerr << "Error: Unsupported cape dimensions from " << source_label
 		<< ": " << cape_bgra.cols << "x" << cape_bgra.rows
-		<< ". Expected Minecraft's 64x32 cape atlas or an integer-scaled equivalent." << std::endl;
+		<< ". Expected a Minecraft cape atlas (64x32, 46x22, or 22x17) or an integer-scaled equivalent." << std::endl;
 	return cv::Mat();
 }
 
@@ -213,9 +250,12 @@ cv::Mat CurlDownloadToMat(const std::string& url)
 	return cv::imdecode(vec, cv::IMREAD_UNCHANGED);
 }
 
-std::string CurlDownloadToString(const std::string& url) {
+std::string CurlDownloadToString(const std::string& url, long* http_status) {
 
 	std::string ret;
+	if (http_status != nullptr) {
+		*http_status = 0;
+	}
 
 	CURL* easyhandle = curl_easy_init();
 	if (!ConfigureCurlCommonOptions(easyhandle, url)) {
@@ -228,8 +268,13 @@ std::string CurlDownloadToString(const std::string& url) {
 	curl_easy_setopt(easyhandle, CURLOPT_WRITEDATA, &ret);
 	std::string error;
 	const CURLcode result = curl_easy_perform(easyhandle);
+	if (http_status != nullptr && result == CURLE_OK) {
+		curl_easy_getinfo(easyhandle, CURLINFO_RESPONSE_CODE, http_status);
+	}
 	if (!CurlRequestSucceeded(easyhandle, result, error)) {
-		std::cerr << "Error: Download failed for " << url << ": " << error << std::endl;
+		if (http_status == nullptr) {
+			std::cerr << "Error: Download failed for " << url << ": " << error << std::endl;
+		}
 		curl_easy_cleanup(easyhandle);
 		return {};
 	}
@@ -239,8 +284,42 @@ std::string CurlDownloadToString(const std::string& url) {
 	return ret;
 }
 
+namespace {
+
+// The skin and the cape come from the same profile; fetch it once per run.
+std::string g_cached_profile_username;
+std::string g_cached_texture_json;
+
+bool ReportProfileLookupFailure(const std::string& username, long http_status) {
+	if (http_status == 404 || http_status == 204) {
+		std::cerr << "Error: No Minecraft Java Edition account is named " << username << std::endl;
+	}
+	else if (http_status == 429) {
+		std::cerr << "Error: Mojang is limiting requests right now. Wait a minute, then try again." << std::endl;
+	}
+	else if (http_status == 0) {
+		std::cerr << "Error: Could not reach Mojang's servers. Check your internet connection." << std::endl;
+	}
+	else {
+		std::cerr << "Error: Mojang's servers returned HTTP " << http_status
+			<< " for " << username << ". Try again later." << std::endl;
+	}
+	return false;
+}
+
+} // namespace
+
 bool LoadTextureProfileDocument(const std::string& username, rapidjson::Document& texture_document) {
-	std::string res = CurlDownloadToString("https://api.mojang.com/users/profiles/minecraft/" + username);
+	if (!g_cached_texture_json.empty() && g_cached_profile_username == username) {
+		texture_document.Parse(g_cached_texture_json.c_str());
+		return !texture_document.HasParseError();
+	}
+
+	long http_status = 0;
+	std::string res = CurlDownloadToString("https://api.mojang.com/users/profiles/minecraft/" + username, &http_status);
+	if (res.empty() || http_status != 200) {
+		return ReportProfileLookupFailure(username, http_status);
+	}
 
 	rapidjson::Document profile_document;
 	profile_document.Parse(res.c_str());
@@ -254,7 +333,10 @@ bool LoadTextureProfileDocument(const std::string& username, rapidjson::Document
 	}
 
 	const std::string uuid = profile_document["id"].GetString();
-	res = CurlDownloadToString("https://sessionserver.mojang.com/session/minecraft/profile/" + uuid);
+	res = CurlDownloadToString("https://sessionserver.mojang.com/session/minecraft/profile/" + uuid, &http_status);
+	if (res.empty() || http_status != 200) {
+		return ReportProfileLookupFailure(username, http_status);
+	}
 	profile_document.Parse(res.c_str());
 	if (profile_document.HasParseError()) {
 		std::cerr << "Error: Failed to parse session response" << std::endl;
@@ -282,6 +364,8 @@ bool LoadTextureProfileDocument(const std::string& username, rapidjson::Document
 		return false;
 	}
 
+	g_cached_profile_username = username;
+	g_cached_texture_json = decoded;
 	return true;
 }
 
@@ -322,7 +406,7 @@ bool DetectSlimModelFromSkin(const cv::Mat& skin) {
 	return marker_right_arm || marker_left_arm;
 }
 
-cv::Mat DownloadSkin(const std::string& username) {
+cv::Mat DownloadSkin(const std::string& username, bool* slim_model) {
 	rapidjson::Document document;
 	if (!LoadTextureProfileDocument(username, document)) {
 		return cv::Mat();
@@ -330,8 +414,17 @@ cv::Mat DownloadSkin(const std::string& username) {
 
 	if (!document["textures"].HasMember("SKIN") || !document["textures"]["SKIN"].IsObject() ||
 		!document["textures"]["SKIN"].HasMember("url") || !document["textures"]["SKIN"]["url"].IsString()) {
-		std::cerr << "Error: No skin texture URL found" << std::endl;
+		std::cerr << "Error: " << username << " uses a default skin, which has no downloadable texture."
+			<< " Save the skin as a PNG and use it as a local skin file instead." << std::endl;
 		return cv::Mat();
+	}
+
+	// The profile records which arm model the player chose in Minecraft.
+	if (slim_model != nullptr) {
+		const rapidjson::Value& skin = document["textures"]["SKIN"];
+		*slim_model = skin.HasMember("metadata") && skin["metadata"].IsObject() &&
+			skin["metadata"].HasMember("model") && skin["metadata"]["model"].IsString() &&
+			std::string(skin["metadata"]["model"].GetString()) == "slim";
 	}
 
 	const std::string URL = document["textures"]["SKIN"]["url"].GetString();
@@ -344,15 +437,21 @@ cv::Mat DownloadSkin(const std::string& username) {
 }
 
 cv::Mat LoadSkinFromFile(const std::string& file_path) {
-	const std::filesystem::path path(file_path);
-	if (!std::filesystem::exists(path)) {
+	const std::filesystem::path path = PathFromUtf8(file_path);
+	std::error_code error;
+	if (!std::filesystem::is_regular_file(path, error)) {
 		std::cerr << "Error: Skin file does not exist: " << file_path << std::endl;
 		return cv::Mat();
 	}
 
-	cv::Mat raw = cv::imread(path.string(), cv::IMREAD_UNCHANGED);
+	// cv::imread cannot open non-ASCII paths on Windows, so read the bytes here.
+	std::vector<unsigned char> bytes;
+	cv::Mat raw;
+	if (ReadFileBytes(path, bytes) && !bytes.empty()) {
+		raw = cv::imdecode(bytes, cv::IMREAD_UNCHANGED);
+	}
 	if (raw.empty()) {
-		std::cerr << "Error: Failed to read skin file: " << file_path << std::endl;
+		std::cerr << "Error: Failed to read skin file (is it a PNG image?): " << file_path << std::endl;
 		return cv::Mat();
 	}
 
@@ -380,15 +479,21 @@ cv::Mat DownloadCape(const std::string& username) {
 }
 
 cv::Mat LoadCapeFromFile(const std::string& file_path) {
-	const std::filesystem::path path(file_path);
-	if (!std::filesystem::exists(path)) {
+	const std::filesystem::path path = PathFromUtf8(file_path);
+	std::error_code error;
+	if (!std::filesystem::is_regular_file(path, error)) {
 		std::cerr << "Error: Cape file does not exist: " << file_path << std::endl;
 		return cv::Mat();
 	}
 
-	cv::Mat raw = cv::imread(path.string(), cv::IMREAD_UNCHANGED);
+	// cv::imread cannot open non-ASCII paths on Windows, so read the bytes here.
+	std::vector<unsigned char> bytes;
+	cv::Mat raw;
+	if (ReadFileBytes(path, bytes) && !bytes.empty()) {
+		raw = cv::imdecode(bytes, cv::IMREAD_UNCHANGED);
+	}
 	if (raw.empty()) {
-		std::cerr << "Error: Failed to read cape file: " << file_path << std::endl;
+		std::cerr << "Error: Failed to read cape file (is it a PNG image?): " << file_path << std::endl;
 		return cv::Mat();
 	}
 
@@ -410,38 +515,86 @@ cv::Mat LoadOfficialCape(const std::string& cape_id) {
 	return NormalizeCapeForTool(raw, "embedded official cape '" + std::string(entry->name) + "'");
 }
 
+namespace {
+
+// Minecraft draws a legacy skin's hat layer only when it contains transparency.
+// Many old skins, Notch's included, fill that area with an opaque color that
+// the game never shows.
+void ApplyLegacyHatTransparency(cv::Mat& skin, const cv::Rect& area) {
+	for (int y = area.y; y < area.y + area.height; ++y) {
+		const cv::Vec4b* row = skin.ptr<cv::Vec4b>(y);
+		for (int x = area.x; x < area.x + area.width; ++x) {
+			if (row[x][3] < 128) {
+				return;
+			}
+		}
+	}
+	for (int y = area.y; y < area.y + area.height; ++y) {
+		cv::Vec4b* row = skin.ptr<cv::Vec4b>(y);
+		for (int x = area.x; x < area.x + area.width; ++x) {
+			row[x][3] = 0;
+		}
+	}
+}
+
+// Minecraft always draws the base (inner) layer fully opaque.
+void SetOpaque(cv::Mat& skin, const cv::Rect& area) {
+	for (int y = area.y; y < area.y + area.height; ++y) {
+		cv::Vec4b* row = skin.ptr<cv::Vec4b>(y);
+		for (int x = area.x; x < area.x + area.width; ++x) {
+			row[x][3] = 255;
+		}
+	}
+}
+
+} // namespace
+
 cv::Mat ConvertToModernSkin(cv::Mat& skin, bool model) {
-	if (skin.rows == skin.cols)
+	if (skin.empty() || skin.type() != CV_8UC4 || skin.cols != 64 || (skin.rows != 64 && skin.rows != 32)) {
 		return skin;
+	}
 
-	cv::Mat ret(64, 64, CV_8UC4);
-	skin.copyTo(ret(cv::Rect(0, 0, 64, 32)));
-
-	if (model) { // Alex
-		cv::flip(skin(cv::Rect(40, 20, 4, 12)), ret(cv::Rect(39, 52, 4, 12)), 1); // ArmSide1
-		cv::flip(skin(cv::Rect(44, 20, 3, 12)), ret(cv::Rect(36, 52, 3, 12)), 1); // ArmSide2
-		cv::flip(skin(cv::Rect(47, 20, 4, 12)), ret(cv::Rect(32, 52, 4, 12)), 1); // ArmSide3
-		cv::flip(skin(cv::Rect(44, 20, 3, 12)), ret(cv::Rect(43, 52, 3, 12)), 1); // ArmSide4
-		cv::flip(skin(cv::Rect(44, 16, 3, 4)), ret(cv::Rect(36, 48, 3, 4)), 1); // ArmBTM
-		cv::flip(skin(cv::Rect(47, 16, 3, 4)), ret(cv::Rect(39, 48, 3, 4)), 1); // ArmTOP
-
+	const bool legacy = skin.rows == 32;
+	cv::Mat ret;
+	if (!legacy) {
+		ret = skin.clone();
 	}
 	else {
-		cv::flip(skin(cv::Rect(40, 20, 4, 12)), ret(cv::Rect(40, 52, 4, 12)), 1); // ArmSide1
-		cv::flip(skin(cv::Rect(44, 20, 4, 12)), ret(cv::Rect(36, 52, 4, 12)), 1); // ArmSide2
-		cv::flip(skin(cv::Rect(48, 20, 4, 12)), ret(cv::Rect(32, 52, 4, 12)), 1); // ArmSide3
-		cv::flip(skin(cv::Rect(52, 20, 4, 12)), ret(cv::Rect(44, 52, 4, 12)), 1); // ArmSide4
-		cv::flip(skin(cv::Rect(44, 16, 4, 4)), ret(cv::Rect(36, 48, 4, 4)), 1); // ArmBTM
-		cv::flip(skin(cv::Rect(48, 16, 4, 4)), ret(cv::Rect(40, 48, 4, 4)), 1); // ArmTOP
+		// Everything a legacy skin lacks (the outer body, arm, and leg layers)
+		// must start transparent rather than as uninitialized memory.
+		ret = cv::Mat(64, 64, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+		skin.copyTo(ret(cv::Rect(0, 0, 64, 32)));
+
+		if (model) { // Alex
+			cv::flip(skin(cv::Rect(40, 20, 4, 12)), ret(cv::Rect(39, 52, 4, 12)), 1); // ArmSide1
+			cv::flip(skin(cv::Rect(44, 20, 3, 12)), ret(cv::Rect(36, 52, 3, 12)), 1); // ArmSide2
+			cv::flip(skin(cv::Rect(47, 20, 4, 12)), ret(cv::Rect(32, 52, 4, 12)), 1); // ArmSide3
+			cv::flip(skin(cv::Rect(44, 20, 3, 12)), ret(cv::Rect(43, 52, 3, 12)), 1); // ArmSide4
+			cv::flip(skin(cv::Rect(44, 16, 3, 4)), ret(cv::Rect(36, 48, 3, 4)), 1); // ArmBTM
+			cv::flip(skin(cv::Rect(47, 16, 3, 4)), ret(cv::Rect(39, 48, 3, 4)), 1); // ArmTOP
+		}
+		else {
+			cv::flip(skin(cv::Rect(40, 20, 4, 12)), ret(cv::Rect(40, 52, 4, 12)), 1); // ArmSide1
+			cv::flip(skin(cv::Rect(44, 20, 4, 12)), ret(cv::Rect(36, 52, 4, 12)), 1); // ArmSide2
+			cv::flip(skin(cv::Rect(48, 20, 4, 12)), ret(cv::Rect(32, 52, 4, 12)), 1); // ArmSide3
+			cv::flip(skin(cv::Rect(52, 20, 4, 12)), ret(cv::Rect(44, 52, 4, 12)), 1); // ArmSide4
+			cv::flip(skin(cv::Rect(44, 16, 4, 4)), ret(cv::Rect(36, 48, 4, 4)), 1); // ArmBTM
+			cv::flip(skin(cv::Rect(48, 16, 4, 4)), ret(cv::Rect(40, 48, 4, 4)), 1); // ArmTOP
+		}
+
+		cv::flip(skin(cv::Rect(0, 20, 4, 12)), ret(cv::Rect(24, 52, 4, 12)), 1); // LegSide1
+		cv::flip(skin(cv::Rect(4, 20, 4, 12)), ret(cv::Rect(20, 52, 4, 12)), 1); // LegSide2
+		cv::flip(skin(cv::Rect(8, 20, 4, 12)), ret(cv::Rect(16, 52, 4, 12)), 1); // LegSide3
+		cv::flip(skin(cv::Rect(12, 20, 4, 12)), ret(cv::Rect(28, 52, 4, 12)), 1); // LegSide4
+		cv::flip(skin(cv::Rect(4, 16, 4, 4)), ret(cv::Rect(20, 48, 4, 4)), 1); // LegBTM
+		cv::flip(skin(cv::Rect(8, 16, 4, 4)), ret(cv::Rect(24, 48, 4, 4)), 1); // LegTOP
+
+		ApplyLegacyHatTransparency(ret, cv::Rect(32, 0, 32, 16));
 	}
 
-	cv::flip(skin(cv::Rect(0, 20, 4, 12)), ret(cv::Rect(24, 52, 4, 12)), 1); // LegSide1
-	cv::flip(skin(cv::Rect(4, 20, 4, 12)), ret(cv::Rect(20, 52, 4, 12)), 1); // LegSide2
-	cv::flip(skin(cv::Rect(8, 20, 4, 12)), ret(cv::Rect(16, 52, 4, 12)), 1); // LegSide3
-	cv::flip(skin(cv::Rect(12, 20, 4, 12)), ret(cv::Rect(28, 52, 4, 12)), 1); // LegSide4
-	cv::flip(skin(cv::Rect(4, 16, 4, 4)), ret(cv::Rect(20, 48, 4, 4)), 1); // LegBTM
-	cv::flip(skin(cv::Rect(8, 16, 4, 4)), ret(cv::Rect(24, 48, 4, 4)), 1); // LegTOP
-
+	SetOpaque(ret, cv::Rect(0, 0, 32, 16));
+	SetOpaque(ret, cv::Rect(0, 16, 64, 16));
+	SetOpaque(ret, cv::Rect(16, 48, 32, 16));
 	return ret;
 }
 

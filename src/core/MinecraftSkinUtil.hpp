@@ -7,7 +7,8 @@ void CurlDownloadToOSTREAM(const std::string& url, std::ostream& os);
 
 cv::Mat CurlDownloadToMat(const std::string& url);
 
-std::string CurlDownloadToString(const std::string& url);
+// When http_status is given, failures are reported through it instead of printed.
+std::string CurlDownloadToString(const std::string& url, long* http_status = nullptr);
 
 // Returns true if the skin uses the Alex playermodel, and false if the skin uses the Steve playermodel.
 bool GetModel(const std::string& username);
@@ -15,7 +16,8 @@ bool GetModel(const std::string& username);
 // Detects Alex (slim) vs Steve (classic) directly from skin texture layout.
 bool DetectSlimModelFromSkin(const cv::Mat& skin);
 
-cv::Mat DownloadSkin(const std::string& username);
+// Sets *slim_model from the arm model the player chose in Minecraft.
+cv::Mat DownloadSkin(const std::string& username, bool* slim_model = nullptr);
 
 cv::Mat LoadSkinFromFile(const std::string& file_path);
 

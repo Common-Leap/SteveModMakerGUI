@@ -41,12 +41,10 @@ QIcon OfficialCapeIcon(const QString& cape_id) {
 		return QIcon();
 	}
 
-	// The selector shows the front-facing texture at (1, 1). The generated
-	// model keeps using the outside UV face at (12, 1); these are separate
-	// concerns because the selector is showing the worn cape to the user.
+	// The selector shows the decorated outside face, as seen from behind.
 	const QImage front = atlas.copy(
-		CapeLayout::kInsideX,
-		CapeLayout::kInsideY,
+		CapeLayout::kOutsideX,
+		CapeLayout::kOutsideY,
 		CapeLayout::kFaceWidth,
 		CapeLayout::kFaceHeight
 	).scaled(
@@ -75,6 +73,30 @@ QString SanitizeFolderName(QString folder_name) {
 		folder_name.chop(1);
 	}
 	return folder_name;
+}
+
+bool IsPrintableAscii(const QString& text) {
+	for (const QChar ch : text) {
+		if (ch.unicode() < 0x20 || ch.unicode() > 0x7E) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool IsValidMinecraftUsername(const QString& username) {
+	if (username.isEmpty() || username.size() > 16) {
+		return false;
+	}
+	for (const QChar ch : username) {
+		const char16_t c = ch.unicode();
+		const bool valid = (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z') ||
+			(c >= u'0' && c <= u'9') || c == u'_';
+		if (!valid) {
+			return false;
+		}
+	}
+	return true;
 }
 
 QString BuildPlayerSlotFolderName(const QString& player_name, int slot_number, bool cape_enabled) {
@@ -123,18 +145,11 @@ GuiWindow::GuiWindow(QWidget* parent)
 
 	auto* title_label = new QLabel("Steve Mod Maker", this);
 	title_label->setObjectName("titleLabel");
-	auto* subtitle_label = new QLabel(
-		"Generate Super Smash Bros. Ultimate Steve/Alex mod files from a Minecraft username or a local skin file.",
-		this
-	);
-	subtitle_label->setWordWrap(true);
-	subtitle_label->setObjectName("subtitleLabel");
-
 	root_layout->addWidget(title_label);
-	root_layout->addWidget(subtitle_label);
 
 	auto* settings_group = new QGroupBox("Generation Settings", this);
 	auto* settings_layout = new QFormLayout(settings_group);
+	settings_layout_ = settings_layout;
 	settings_layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
 
 	source_mode_input_->addItem("Minecraft Username", "username");
@@ -154,7 +169,7 @@ GuiWindow::GuiWindow(QWidget* parent)
 			QString::fromUtf8(cape.id)
 		);
 	}
-	cape_file_input_->setPlaceholderText("Path to a 64x32 Minecraft cape atlas");
+	cape_file_input_->setPlaceholderText("Path to cape PNG");
 	cape_enabled_input_->setToolTip(
 		"Creates the cape-enabled model, recovery animations, matching Elytra texture, and cape CSS artwork."
 	);
@@ -162,7 +177,7 @@ GuiWindow::GuiWindow(QWidget* parent)
 		"Choose an embedded official cape, the cape equipped by a Minecraft username, or a custom PNG."
 	);
 	cape_file_input_->setToolTip(
-		"Minecraft cape atlas: 64x32 pixels, with the visible 10x16 cape in the standard atlas region."
+		"A Minecraft cape texture: 64x32, 46x22 (OptiFine), or 22x17 pixels, or a whole-number multiple of one of these."
 	);
 	cape_warning_label_->setObjectName("warningLabel");
 	cape_warning_label_->setWordWrap(true);
@@ -179,6 +194,7 @@ GuiWindow::GuiWindow(QWidget* parent)
 	output_dir_input_->setPlaceholderText("Base folder where <player> will be created");
 
 	auto* skin_file_row = new QWidget(this);
+	skin_file_row_ = skin_file_row;
 	auto* skin_file_row_layout = new QHBoxLayout(skin_file_row);
 	skin_file_row_layout->setContentsMargins(0, 0, 0, 0);
 	skin_file_row_layout->setSpacing(6);
@@ -186,6 +202,7 @@ GuiWindow::GuiWindow(QWidget* parent)
 	skin_file_row_layout->addWidget(browse_skin_button_);
 
 	auto* cape_file_row = new QWidget(this);
+	cape_file_row_ = cape_file_row;
 	auto* cape_file_row_layout = new QHBoxLayout(cape_file_row);
 	cape_file_row_layout->setContentsMargins(0, 0, 0, 0);
 	cape_file_row_layout->setSpacing(6);
@@ -318,8 +335,7 @@ GuiWindow::GuiWindow(QWidget* parent)
 	setStyleSheet(
 		"QWidget { background: #14171f; color: #e5e9f0; font-size: 13px; }"
 		"QLabel#titleLabel { font-size: 26px; font-weight: 700; color: #9cc9ff; }"
-		"QLabel#subtitleLabel { color: #a8b2c3; }"
-		"QLabel#warningLabel { color: #f0c674; }"
+			"QLabel#warningLabel { color: #f0c674; }"
 		"QGroupBox { border: 1px solid #3b4557; border-radius: 7px; margin-top: 10px; padding-top: 10px; font-weight: 600; }"
 		"QGroupBox::title { left: 10px; padding: 0 4px; color: #c5d2e7; }"
 		"QLineEdit, QSpinBox, QComboBox, QPlainTextEdit { background: #1f2530; border: 1px solid #4a566b; border-radius: 6px; padding: 6px; color: #e9eef7; selection-background-color: #3a5372; selection-color: #f7fbff; }"
@@ -334,7 +350,22 @@ GuiWindow::GuiWindow(QWidget* parent)
 	);
 }
 
-GuiWindow::~GuiWindow() = default;
+GuiWindow::~GuiWindow() {
+	if (process_ && process_->state() != QProcess::NotRunning) {
+		process_->disconnect(this);
+		process_->kill();
+		process_->waitForFinished(2000);
+	}
+}
+
+void GuiWindow::SetRowVisible(QWidget* field, bool visible) {
+	if (settings_layout_ != nullptr) {
+		if (QWidget* label = settings_layout_->labelForField(field)) {
+			label->setVisible(visible);
+		}
+	}
+	field->setVisible(visible);
+}
 
 void GuiWindow::StartGeneration() {
 	if (process_ && process_->state() != QProcess::NotRunning) {
@@ -363,12 +394,28 @@ void GuiWindow::StartGeneration() {
 			QMessageBox::warning(this, "Missing Player Name", "Enter a player name for the output folder.");
 			return;
 		}
+		if (!IsPrintableAscii(player_folder_input)) {
+			QMessageBox::warning(
+				this,
+				"Unsupported Player Name",
+				"The player name can only use English letters, numbers, spaces, and standard punctuation."
+			);
+			return;
+		}
 		args << "--skin-file" << source_input << "--player-name" << player_folder_input;
 	}
 	else {
 		source_input = username_input_->text().trimmed();
 		if (source_input.isEmpty()) {
 			QMessageBox::warning(this, "Missing Username", "Enter a Minecraft Java username.");
+			return;
+		}
+		if (!IsValidMinecraftUsername(source_input)) {
+			QMessageBox::warning(
+				this,
+				"Invalid Username",
+				"Minecraft usernames are 1 to 16 characters long and use only letters, numbers, and underscores."
+			);
 			return;
 		}
 		player_folder_input = source_input;
@@ -434,6 +481,14 @@ void GuiWindow::StartGeneration() {
 
 	const QString named_output_dir = QDir(output_dir).filePath(player_folder_name);
 	const QString special_message = special_message_input_->text();
+	if (!IsPrintableAscii(special_message)) {
+		QMessageBox::warning(
+			this,
+			"Unsupported Boxing Ring Message",
+			"The Boxing Ring message can only use English letters, numbers, spaces, and standard punctuation."
+		);
+		return;
+	}
 
 	const QString cli_path = ResolveCliExecutable();
 	const QFileInfo cli_info(cli_path);
@@ -467,17 +522,18 @@ void GuiWindow::StartGeneration() {
 		if (!process_) {
 			return;
 		}
-		const QString chunk = QString::fromLocal8Bit(process_->readAll());
+		const QString chunk = QString::fromUtf8(process_->readAll());
 		if (!chunk.isEmpty()) {
 			AppendLog(chunk);
 		}
 	});
 
-	connect(process_.get(), &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
-		if (!process_) {
+	connect(process_.get(), &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+		if (!process_ || error != QProcess::FailedToStart) {
+			// Crashes and other runtime errors are reported by finished().
 			return;
 		}
-		AppendLog("[GUI] Failed to run generator: " + process_->errorString());
+		AppendLog("[GUI] Failed to start the generator: " + process_->errorString());
 		SetBusy(false);
 	});
 
@@ -487,7 +543,7 @@ void GuiWindow::StartGeneration() {
 		this,
 		[this, named_output_dir](int exit_code, QProcess::ExitStatus exit_status) {
 			if (process_) {
-				const QString trailing = QString::fromLocal8Bit(process_->readAll());
+				const QString trailing = QString::fromUtf8(process_->readAll());
 				if (!trailing.isEmpty()) {
 					AppendLog(trailing);
 				}
@@ -496,6 +552,8 @@ void GuiWindow::StartGeneration() {
 			if (exit_status == QProcess::NormalExit && exit_code == 0) {
 				AppendLog("[GUI] Completed successfully.");
 				AppendLog("[GUI] Output folder: " + QDir::toNativeSeparators(named_output_dir));
+			} else if (exit_status == QProcess::CrashExit) {
+				AppendLog("[GUI] The generator crashed. No complete mod was written.");
 			} else {
 				AppendLog(QString("[GUI] Generator exited with code %1.").arg(exit_code));
 			}
@@ -519,10 +577,6 @@ void GuiWindow::StartGeneration() {
 
 	SetBusy(true);
 	process_->start();
-	if (!process_->waitForStarted(3000)) {
-		AppendLog("[GUI] Failed to start process: " + process_->errorString());
-		SetBusy(false);
-	}
 }
 
 void GuiWindow::UpdateSourceModeUi() {
@@ -539,16 +593,25 @@ void GuiWindow::UpdateSourceModeUi() {
 
 	const bool use_cape = cape_enabled_input_->isChecked();
 	const QString cape_source = cape_source_input_->currentData().toString();
-	username_input_->setEnabled(!use_skin_file);
-	skin_file_input_->setEnabled(use_skin_file);
-	skin_file_player_name_input_->setEnabled(use_skin_file);
-	browse_skin_button_->setEnabled(use_skin_file);
+
+	// Show only the rows that apply to the current choices.
+	SetRowVisible(username_input_, !use_skin_file);
+	SetRowVisible(skin_file_row_, use_skin_file);
+	SetRowVisible(skin_file_player_name_input_, use_skin_file);
+	SetRowVisible(cape_warning_label_, use_cape);
+	SetRowVisible(cape_source_input_, use_cape);
+	SetRowVisible(official_cape_input_, use_cape && cape_source == "official");
+	SetRowVisible(cape_file_row_, use_cape && cape_source == "custom");
+
+	username_input_->setEnabled(true);
+	skin_file_input_->setEnabled(true);
+	skin_file_player_name_input_->setEnabled(true);
+	browse_skin_button_->setEnabled(true);
 	cape_enabled_input_->setEnabled(true);
-	cape_warning_label_->setVisible(use_cape);
-	cape_source_input_->setEnabled(use_cape);
-	official_cape_input_->setEnabled(use_cape && cape_source == "official");
-	cape_file_input_->setEnabled(use_cape && cape_source == "custom");
-	browse_cape_button_->setEnabled(use_cape && cape_source == "custom");
+	cape_source_input_->setEnabled(true);
+	official_cape_input_->setEnabled(true);
+	cape_file_input_->setEnabled(true);
+	browse_cape_button_->setEnabled(true);
 }
 
 void GuiWindow::SetBusy(bool busy) {
