@@ -1,75 +1,67 @@
-# HEY! Don't ever use this to publish a skin on gamebanna unless you add something this tool can't do! People have to spend time looking at what you post, and anybody could come and use this tool!
-
-Q: Why did you make this when we have the smash-minecraft-skins plugin, and people could use this to spam?
-
-A: I didn't like have my whole group of 4 people having to wait for 15 seconds every time somebody wanted to play steve, and I figured other people didn't either. Also, this now has cape support, and it shows textures and names on the CSS.
-
-# AI DISCLOSURE
-
-I assume we are all responsible adults capable of making our own moral descisions, and I don't need to convince you why, but the code in this project is partial generated using LLMs. This information is provided to you for assistance in your judgement and discernment in the use of this tool, and for the sake of transparency
-
 # SteveModMaker
+
+**Please don't publish mods made with this tool on GameBanana** unless you add something the tool can't make, like custom voice lines or renders. Anyone can generate the same skin in a few seconds, and every extra post is one more thing people have to scroll past.
+
+SteveModMaker turns a Minecraft skin into a Steve skin mod for Super Smash Bros. Ultimate. It supports outer layers, slim and classic arms, Minecraft capes and Elytra, custom names, and character select artwork rendered from the skin. You can generate a mod for any of Steve's 8 slots and use several generated mods at once.
 
 Current release: `v1.2.4`
 
-Generate Steve mods for Super Smash Bros. Ultimate from Minecraft skins.
+## Why not use smash-minecraft-skins?
 
-This project provides two executables:
+[smash-minecraft-skins](https://github.com/jam1garner/smash-minecraft-skins) is great if you want to drop something on your Switch and start playing. It builds the skin when you pick Steve, though, and in my group of 4 that meant a 15 second wait every time somebody wanted to play him. Mods from this tool are prebuilt, so Steve loads like any other fighter. This tool can also add capes, and it puts the skin and player name on the character select screen.
 
-- `SteveModMaker`: CLI generator
-- `SteveModMakerGUI`: desktop GUI that runs the CLI
+There are no custom voice lines. I don't know how to make them sound good without AI, and I don't want to use AI for voices. Steve keeps his normal voice. If enough people want an option to turn it off or use their own clip, I may add one, and pull requests are welcome.
 
-Windows baseline target: Windows 11 x64.
+## AI disclosure
 
-## Project Layout
+Parts of the code in this project were written with LLMs. I'm telling you so you can decide for yourself whether to use it.
 
-- `src/core/`: shared skin, cape, texture, lighting, and mod-generation code
-- `src/cli/`: command-line entry point
-- `src/gui/`: Qt desktop application and bundled cape resources
-- `src/generated/`: embedded asset and template sources used by the build
-- `Resources/`, `Chara_Masks/`, and `Templates/`: source assets and model templates
+## Requirements
 
-## Quick Start (No Build)
+To play with the generated mods:
 
-Download prebuilt files from Releases:
+- Super Smash Bros. Ultimate with the Steve DLC, on a modded Switch or an emulator. Tested on game versions 13.0.4 and 13.0.5.
+- [ARCropolis](https://github.com/Raytwo/ARCropolis/releases). Its release zip includes Skyline, which it needs. Tested with ARCropolis 4.0.8 and 4.1.1.
 
-- https://github.com/Common-Leap/SteveModMakerGUI/releases
+To run the tool:
 
-### Windows 11 (Prebuilt)
+- Windows 11 x64. Everything it needs is in the zip.
+- Or Linux x86_64 with an X11 or XWayland session, for the AppImage.
+- An internet connection if you load a skin or cape by Minecraft username. Skin files and the bundled capes work offline.
 
-1. Open the Releases page and download the latest Windows archive (`.zip`).
-2. Extract it to a normal folder (your downloads folder or something).
-3. Run `SteveModMakerGUI.exe`.
-4. Keep all `.exe` and `.dll` files together in the same folder.
+## Download and run
 
-Enable **Add Minecraft Cape** to choose any bundled official cape, use the cape
-equipped by a Minecraft username, or browse for a custom cape PNG.
+Get the latest build from [Releases](https://github.com/Common-Leap/SteveModMakerGUI/releases) or from [GameBanana](https://gamebanana.com/tools/21999).
 
-CLI usage example:
+The download has two programs. `SteveModMakerGUI` is the one to open. `SteveModMaker` is the command line generator it runs in the background.
 
-```powershell
-.\SteveModMaker.exe Steve 1
-```
+### Windows
 
-### Linux (Prebuilt)
+1. Download `Windows.zip` and extract it to a normal folder, like Downloads.
+2. Run `SteveModMakerGUI.exe`.
 
-1. Open the Releases page and download the latest Linux artifact.
-2. If it is an AppImage:
+Keep all the `.exe` and `.dll` files together in that folder.
+
+### Linux
 
 ```bash
 chmod +x SteveModMaker-*.AppImage
 ./SteveModMaker-*.AppImage
 ```
 
-3. If it is a tar/zip archive, extract and run `SteveModMakerGUI`.
+### Installing a generated mod
 
-CLI usage example:
+Copy the generated folder into `ultimate/mods/` on your SD card or emulator SD folder. It has to sit directly in `mods`, not inside another folder. Only enable one Steve mod per slot.
 
-```bash
-./SteveModMaker Steve 1
-```
+### Capes
 
-## CLI Usage
+Turn on **Add Minecraft Cape**, then pick a bundled official cape, use the cape a Minecraft username has equipped, or browse for a cape PNG.
+
+### Problems
+
+If something breaks, open an issue on [GitHub](https://github.com/Common-Leap/SteveModMakerGUI/issues) with as much detail as you can. I check GitHub, not GameBanana comments.
+
+## CLI usage
 
 ```text
 SteveModMaker <minecraft_username> [options] <slot_number> [arm_type]
@@ -78,17 +70,17 @@ SteveModMaker --skin-file <skin_png_path> [options] <slot_number> [arm_type]
 
 - `slot_number`: `1` through `8`
 - `arm_type` (optional): `small` or `big`
-- `--skin-file` / `-f`: read skin from a local PNG instead of downloading by username
-- `--player-name` / `-n`: output/display name override (valid with `--skin-file`)
+- `--skin-file` / `-f`: read the skin from a local PNG instead of downloading it by username
+- `--player-name` / `-n`: name to show in game (use with `--skin-file`)
 - `--patch-subdir` / `-p`: write output under `./<folder_name>/...` instead of `./...`
-- `--special-message` / `-m` (optional): Boxing Ring message text; if omitted, username is used
-- `--cape`: add the username's current Minecraft cape using a separate cape-enabled model template
+- `--special-message` / `-m` (optional): Boxing Ring message. Defaults to the username.
+- `--cape`: add the username's current Minecraft cape, using a separate cape model template
 - `--cape-official <id>`: add one of the bundled official Minecraft capes
-- `--cape-file <cape_png_path>`: add a local Minecraft cape texture: 64x32, 46x22 (OptiFine), 22x17, or a whole-number multiple of one of these
-- `--render-png <png_path>`: write the same cape-aware Character Select Screen render used for `chara_3` as a PNG
-- `--list-capes`: print the IDs accepted by `--cape-official`
-- `player_name` and `special_message` must use printable ASCII only
-- Option flags must appear before `<slot_number>`. After `<slot_number>`, only optional `[arm_type]` is accepted.
+- `--cape-file <cape_png_path>`: add a local cape texture: 64x32, 46x22 (OptiFine), 22x17, or a whole-number multiple of one of these
+- `--render-png <png_path>`: also save the character select render used for `chara_3` as a PNG
+- `--list-capes`: print the IDs `--cape-official` accepts
+
+The player name and special message must be printable ASCII. Options go before `<slot_number>`; only `[arm_type]` may follow it.
 
 Examples:
 
@@ -106,23 +98,53 @@ Examples:
 ./SteveModMaker --skin-file ./my_skin.png --player-name Steve --cape-file ./my_cape.png 1
 ```
 
-Minecraft capes use a 64x32 texture atlas. The generated cape keeps Minecraft's 10x16x1 model proportions and uses the standard atlas layout: the decorated face at `(1,1)` faces backward, and the face at `(12,1)` rests against Steve's back. Cape mode can use the username's equipped cape, any bundled official texture, or a custom PNG. It writes the cape model, swappable `cape.nutexb` texture, swing-motion files, and the ARCropolis configuration required to register the added files. In Character Select Screen artwork, the cape hangs from the upper back with Minecraft's 6-degree tilt, drawn with the same perspective as the body, so only the part that extends past the character's silhouette shows. Steve's Elytra uses the same atlas during recovery; the back cape is hidden while the Elytra is attached and returns when recovery ends. A 22x17 cape file has no Elytra part, so Steve keeps the standard Elytra. Without a cape option, the original output layout and model template are unchanged.
+On Windows, run `.\SteveModMaker.exe` with the same arguments.
 
-Skins can be 64x64, legacy 64x32, or HD multiples of either, in 8-bit or 16-bit PNG. Legacy skins are converted the way Minecraft converts them, including hiding a hat layer that has no transparent pixels. When the skin comes from a username, the arm model follows the player's choice in Minecraft.
+### Skins
 
-Model-bound skin, cape, and Elytra textures receive the same anti-glare color treatment before sRGB encoding. Original colors remain unchanged in the cape selector and Character Select Screen artwork.
+Skins can be 64x64, legacy 64x32, or HD multiples of either, as 8-bit or 16-bit PNGs. Legacy skins are converted the way Minecraft converts them, which includes hiding a hat layer that has no transparent pixels. When the skin comes from a username, the arm model follows the player's setting in Minecraft.
 
-Output is written under `./...` relative to the current working directory.
-With `--patch-subdir`, output is written under `./<folder_name>/...`.
-`--render-png` accepts a `.png` path and creates its parent folder when needed.
-This includes `./ui/message/msg_name.xmsbt` (or `./<folder_name>/ui/message/msg_name.xmsbt`), generated from bundled templates:
-- slot 1 uses `Resources/msg_name_slot1_template.xmsbt`
-- slots 2-8 use `Resources/msg_name_other_slots_template.xmsbt`
-It also writes `./ui/param/database/ui_chara_db.prcx` from bundled slot templates in source code for the selected slot.
+### Capes
 
-## Build From Fresh Install (Linux)
+Minecraft capes use a 64x32 texture atlas. The generated cape keeps Minecraft's 10x16x1 proportions and the standard layout: the decorated face at `(1,1)` faces backward, and the face at `(12,1)` rests against Steve's back. Cape mode writes the cape model, a swappable `cape.nutexb` texture, swing motion files, and the ARCropolis config that registers the added files.
 
-### 1) Install dependencies
+In the character select art, the cape hangs from the upper back at Minecraft's 6 degree tilt and uses the same perspective as the body, so only the part past the character's outline shows.
+
+Steve's Elytra uses the same atlas. The back cape hides while the Elytra is out and comes back when recovery ends. A 22x17 cape file has no Elytra part, so Steve keeps the standard Elytra. Without a cape option, the output and model template are the same as before cape support existed.
+
+Skin, cape, and Elytra textures on the model get the same anti-glare color adjustment before sRGB encoding. The cape selector and character select art use the original colors.
+
+### Output
+
+Output goes under `./...` in the current folder, or `./<folder_name>/...` with `--patch-subdir`. `--render-png` takes a `.png` path and creates its folder if needed.
+
+The output includes `ui/message/msg_name.xmsbt`, built from bundled templates (`Resources/msg_name_slot1_template.xmsbt` for slot 1 and `Resources/msg_name_other_slots_template.xmsbt` for slots 2 to 8), and `ui/param/database/ui_chara_db.prcx` for the selected slot.
+
+## Troubleshooting
+
+### The character select screen still says "Steve"
+
+The name and Boxing Ring message come from `ui/message/msg_name.xmsbt` and `ui/param/database/ui_chara_db.prcx`, and both need a current ARCropolis. Check that the generated folder sits directly in `ultimate/mods/` and that no other mod for the same Steve slot is enabled. The Boxing Ring message shows on the stage screen during a match intro, which Training mode skips.
+
+### The GUI can't find the CLI
+
+`SteveModMakerGUI` looks for `SteveModMaker` (or `SteveModMaker.exe`) in its own folder.
+
+## Building from source
+
+### Project layout
+
+- `src/core/`: skin, cape, texture, lighting, and mod generation code shared by both programs
+- `src/cli/`: command line entry point
+- `src/gui/`: Qt desktop app and bundled cape resources
+- `src/generated/`: embedded assets and templates used by the build
+- `Resources/`, `Chara_Masks/`, `Templates/`: source assets and model templates
+
+Build dependencies: a C++17 compiler, CMake 3.21+, Ninja, OpenCV, libcurl, RapidJSON, and Qt 6 Widgets for the GUI.
+
+### Linux
+
+Install dependencies.
 
 Ubuntu/Debian:
 
@@ -149,7 +171,7 @@ sudo pacman -S --needed \
   opencv curl rapidjson qt6-base git
 ```
 
-### 2) Build
+Build:
 
 ```bash
 git clone https://github.com/Common-Leap/SteveModMakerGUI.git
@@ -158,21 +180,14 @@ cmake --preset release
 cmake --build --preset release
 ```
 
-Artifacts:
-
-- `release/SteveModMaker`
-- `release/SteveModMakerGUI`
-
-On Linux x86_64, AppImage packaging is enabled by default in this preset (when GUI is enabled).
-This runs `scripts/build-appimage.sh` and writes an AppImage in `release/`.
-Disable it if needed:
+This writes `release/SteveModMaker` and `release/SteveModMakerGUI`. On Linux x86_64 with the GUI enabled, the preset also runs `scripts/build-appimage.sh` and puts an AppImage in `release/`. To skip it:
 
 ```bash
 cmake --preset release -DSTEVE_MOD_MAKER_AUTO_APPIMAGE=OFF
 cmake --build --preset release
 ```
 
-CLI-only build (no Qt/GUI):
+CLI only, without Qt:
 
 ```bash
 cmake -S . -B build-cli -G Ninja \
@@ -182,19 +197,11 @@ cmake -S . -B build-cli -G Ninja \
 cmake --build build-cli --parallel
 ```
 
-## Build From Fresh Install (Windows 11, Native)
+### Windows 11 (native)
 
-### 1) Install tools
-
-- Visual Studio 2022 with `Desktop development with C++` (MSVC + Windows SDK)
-- CMake 3.21+
-- Git
-
-### 2) Open a Visual Studio developer shell
-
-Use `x64 Native Tools Command Prompt for VS 2022` or `Developer PowerShell for VS 2022`.
-
-### 3) Clone repos
+1. Install Visual Studio 2022 with **Desktop development with C++** (MSVC and the Windows SDK), CMake 3.21+, and Git.
+2. Open `x64 Native Tools Command Prompt for VS 2022` or `Developer PowerShell for VS 2022`.
+3. Clone vcpkg and this repo:
 
 ```powershell
 git clone https://github.com/microsoft/vcpkg C:\vcpkg
@@ -202,7 +209,7 @@ git clone https://github.com/Common-Leap/SteveModMakerGUI.git C:\src\SteveModMak
 cd C:\src\SteveModMakerGUI
 ```
 
-### 4) Bootstrap vcpkg and set env vars (first time only)
+4. Bootstrap vcpkg and set the environment (first time only):
 
 ```powershell
 C:\vcpkg\bootstrap-vcpkg.bat
@@ -210,80 +217,44 @@ $env:VCPKG_ROOT="C:\vcpkg"
 $tripletOverlay = (Resolve-Path .\cmake\vcpkg-triplets).Path
 ```
 
-### 5) Install dependencies once (CLI + GUI)
-
-Recommended (one triplet, supports both Release + Debug):
+5. Install dependencies once. This triplet covers both Release and Debug, so nothing gets built twice:
 
 ```powershell
 & "$env:VCPKG_ROOT\vcpkg.exe" install --overlay-triplets="$tripletOverlay" `
   opencv4:x64-windows-dbg curl:x64-windows-dbg rapidjson:x64-windows-dbg qtbase:x64-windows-dbg
 ```
 
-This avoids duplicate dependency builds and is the fastest way to support both Release and Debug.
-
-If you only need Release binaries, you can use the release-only triplet instead:
+For Release builds only, use the release triplet instead:
 
 ```powershell
 & "$env:VCPKG_ROOT\vcpkg.exe" install --overlay-triplets="$tripletOverlay" `
   opencv4:x64-windows-rel curl:x64-windows-rel rapidjson:x64-windows-rel qtbase:x64-windows-rel
 ```
 
-### 6) Configure + build (CLI + GUI)
-
-Recommended (one configure, both configs):
+6. Configure and build:
 
 ```powershell
 cmake --preset msvc-unified
 cmake --build --preset release-msvc-unified --parallel
-```
-
-Debug from the same build tree:
-
-```powershell
 cmake --build --preset debug-msvc-unified --parallel
 ```
 
-Release-only path (optional):
+Release only:
 
 ```powershell
 cmake --preset release-msvc
 cmake --build --preset release-msvc --parallel
 ```
 
-### 7) Fast repeat builds
+For later builds, rerun just the `cmake --build` lines. Rerun `cmake --preset msvc-unified` first if you changed `CMakeLists.txt` or CMake or vcpkg settings, and set `$env:VCPKG_ROOT="C:\vcpkg"` again in each new shell. `vcpkg install` only needs rerunning when the dependencies, triplet, or overlay triplets change.
 
-```powershell
-cd C:\src\SteveModMakerGUI
-cmake --build --preset release-msvc-unified --parallel
-cmake --build --preset debug-msvc-unified --parallel
-```
+Output:
 
-If you changed `CMakeLists.txt` or CMake/vcpkg settings, rerun configure first:
+- `release-msvc-unified/Release/SteveModMaker.exe` and `SteveModMakerGUI.exe`
+- `release-msvc-unified/Debug/SteveModMaker.exe` and `SteveModMakerGUI.exe`
+- `release-msvc/Release/SteveModMaker.exe` and `SteveModMakerGUI.exe` (release only preset)
 
-```powershell
-cmake --preset msvc-unified
-cmake --build --preset release-msvc-unified --parallel
-cmake --build --preset debug-msvc-unified --parallel
-```
-
-If starting a new shell, set `VCPKG_ROOT` again before re-configuring:
-
-```powershell
-$env:VCPKG_ROOT="C:\vcpkg"
-```
-
-`vcpkg install ...` only needs to be rerun when dependency/triplet/overlay-triplet inputs change.
-
-Artifacts:
-
-- unified Release: `release-msvc-unified/Release/SteveModMaker.exe`
-- unified Release: `release-msvc-unified/Release/SteveModMakerGUI.exe`
-- unified Debug: `release-msvc-unified/Debug/SteveModMaker.exe`
-- unified Debug: `release-msvc-unified/Debug/SteveModMakerGUI.exe`
-- release-only: `release-msvc/Release/SteveModMaker.exe`
-- release-only: `release-msvc/Release/SteveModMakerGUI.exe`
-
-Optional (fastest first install if you only need CLI, no GUI):
+CLI only, the fastest first install:
 
 ```powershell
 & "$env:VCPKG_ROOT\vcpkg.exe" install --overlay-triplets="$tripletOverlay" `
@@ -293,15 +264,13 @@ cmake --preset release-msvc-cli
 cmake --build --preset release-msvc-cli --parallel
 ```
 
-CLI-only artifact:
+This writes `release-msvc-cli/Release/SteveModMaker.exe`.
 
-- `release-msvc-cli/Release/SteveModMaker.exe`
+### Linux and Windows builds from Linux
 
-## Build Linux + Windows Artifacts From Linux (All Artifacts)
+This builds the Linux and Windows CLI and GUI in one run.
 
-This path builds all four binaries in one run (Linux CLI+GUI and Windows CLI+GUI).
-
-### 1) Install cross-toolchain prerequisites
+Install the cross toolchain.
 
 Ubuntu/Debian:
 
@@ -334,180 +303,111 @@ sudo pacman -S --needed \
   autoconf autoconf-archive automake libtool
 ```
 
-If you only need Windows artifacts, you can skip the Linux stage:
-
-```bash
-./scripts/build-linux-and-windows.sh --skip-linux --vcpkg-root "$HOME/vcpkg"
-```
-
-### 2) Prepare vcpkg
+Set up vcpkg:
 
 ```bash
 git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
 "$HOME/vcpkg/bootstrap-vcpkg.sh"
-```
-
-Verify it exists:
-
-```bash
 test -x "$HOME/vcpkg/vcpkg" && echo "vcpkg OK"
 ```
 
-### 3) Build everything
+Build:
 
 ```bash
 cd SteveModMakerGUI
 ./scripts/build-linux-and-windows.sh --vcpkg-root "$HOME/vcpkg"
 ```
 
-Windows dependency installs are cached in `release/.build-windows/.windows-vcpkg-deps.stamp`.
-If vcpkg root, triplet, and overlay triplets are unchanged, repeat runs skip the `vcpkg install` step automatically.
-Force a reinstall when needed:
-
-```bash
-./scripts/build-linux-and-windows.sh --vcpkg-root "$HOME/vcpkg" --force-windows-deps
-```
-
-Artifacts are written to `release/`:
-
-- `release/SteveModMaker`
-- `release/SteveModMakerGUI`
-- `release/SteveModMaker.exe`
-- `release/SteveModMakerGUI.exe`
-
-The script also bundles required MinGW runtime DLLs next to the Windows `.exe` files.
-
-Quick artifact check:
+Add `--skip-linux` for Windows builds only. The script writes `release/SteveModMaker`, `release/SteveModMakerGUI`, `release/SteveModMaker.exe`, and `release/SteveModMakerGUI.exe`, and copies the MinGW runtime DLLs next to the `.exe` files:
 
 ```bash
 ls -lh release/SteveModMaker release/SteveModMakerGUI release/SteveModMaker.exe release/SteveModMakerGUI.exe release/*.dll
 ```
 
-## AppImage Packaging (Manual)
+The Windows dependency install is recorded in `release/.build-windows/.windows-vcpkg-deps.stamp`, so later runs skip `vcpkg install` when the vcpkg root, triplet, and overlay triplets haven't changed. To force a reinstall:
 
-Automatic AppImage packaging is enabled for Linux x86_64 preset builds when GUI is enabled.
-You can also run packaging directly (defaults to `release/`):
+```bash
+./scripts/build-linux-and-windows.sh --vcpkg-root "$HOME/vcpkg" --force-windows-deps
+```
+
+### AppImage
+
+Preset builds on Linux x86_64 with the GUI make an AppImage automatically. To package by hand (defaults to `release/`):
 
 ```bash
 ./scripts/build-appimage.sh
-```
-
-Optional runtime override:
-
-```bash
+./scripts/build-appimage.sh --build-dir build-appimage
 APPIMAGE_RUNTIME_FILE=/path/to/runtime-x86_64 ./scripts/build-appimage.sh
 ```
 
-Optional build-dir override:
+### External `tegra_swizzle`
 
-```bash
-./scripts/build-appimage.sh --build-dir build-appimage
-```
+The project has a built-in implementation and doesn't need `tegra_swizzle`. To use the external library instead, build it and point CMake at `TEGRA_SWIZZLE_ROOT`.
 
-## Optional: External `tegra_swizzle`
+### Build troubleshooting
 
-The project includes a built-in compatibility implementation and works without external `tegra_swizzle`.
+#### `Qt Widgets was not found` during Windows cross-configure
 
-If you want to use external `tegra_swizzle`, build it and point CMake at `TEGRA_SWIZZLE_ROOT`.
-
-## Troubleshooting
-
-### `Qt Widgets was not found` during Windows cross-configure
-
-You are likely using a different vcpkg root than the one where `qtbase` was installed.
-Use an explicit root:
+You are probably using a different vcpkg root from the one `qtbase` was installed into. Pass the root explicitly:
 
 ```bash
 ./scripts/build-linux-and-windows.sh --vcpkg-root "$HOME/vcpkg"
 ```
 
-If you changed vcpkg root/triplet recently, clear stale Windows cache and rerun:
+If you recently changed the vcpkg root or triplet, clear the Windows cache and rerun:
 
 ```bash
 rm -rf release/.build-windows
 ./scripts/build-linux-and-windows.sh --vcpkg-root "$HOME/vcpkg"
 ```
 
-### `Unable to find vcpkg. Set VCPKG_ROOT to your vcpkg root or executable path.`
+#### `Unable to find vcpkg. Set VCPKG_ROOT to your vcpkg root or executable path.`
 
-Set `VCPKG_ROOT` or pass `--vcpkg-root` to the build script with a real path.
-
-Correct example:
+Set `VCPKG_ROOT` or pass `--vcpkg-root` with a real path:
 
 ```bash
 export VCPKG_ROOT="$HOME/vcpkg"
 ./scripts/build-linux-and-windows.sh --vcpkg-root "$VCPKG_ROOT"
 ```
 
-### `pwsh: Permission denied` in vcpkg
-
-Fix execute permissions, then retry the vcpkg install/build:
+#### `pwsh: Permission denied` in vcpkg
 
 ```bash
 chmod +x "$HOME"/vcpkg/downloads/tools/powershell-core-*/pwsh
 ```
 
-If your vcpkg directory is on a `noexec` mount, move it to a normal executable location (for example `~/vcpkg`).
+If vcpkg is on a `noexec` mount, move it somewhere executable, such as `~/vcpkg`.
 
-### `gperf ... requires autoconf/autoconf-archive/automake/libtool`
+#### `gperf ... requires autoconf/autoconf-archive/automake/libtool`
 
-Install those host tools from your distro package manager, then rerun the build.
+Install those tools from your distro's package manager and rerun the build.
 
-### Windows `.exe` does not start
+#### A Windows `.exe` built from source doesn't start
 
-Reconfigure + rebuild so CMake copies runtime DLL dependencies next to the `.exe` files:
-
-```powershell
-cmake --preset msvc-unified
-cmake --build --preset release-msvc-unified --parallel
-```
-
-Then run from:
-
-- `release-msvc-unified/Release/SteveModMakerGUI.exe`
-
-Expected after a successful build:
-
-- `release-msvc-unified/Release/platforms/qwindows.dll` (or `qwindowsd.dll` in Debug)
-
-If a DLL/plugin error still appears, share the exact popup text.
-
-### `qt.qpa.plugin: Could not find the Qt platform plugin "windows"`
-
-This means Qt platform plugins were not deployed beside `SteveModMakerGUI.exe`.
-
-First, rebuild with the unified preset:
+Reconfigure and rebuild so CMake copies the runtime DLLs next to the `.exe` files:
 
 ```powershell
 cmake --preset msvc-unified
 cmake --build --preset release-msvc-unified --parallel
 ```
 
-If `release-msvc-unified/Release/platforms/qwindows.dll` is still missing, deploy Qt plugins manually:
+Run `release-msvc-unified/Release/SteveModMakerGUI.exe`. After a good build, `release-msvc-unified/Release/platforms/qwindows.dll` exists (`qwindowsd.dll` in Debug). If a DLL or plugin error still shows up, open an issue with the exact popup text.
+
+#### `qt.qpa.plugin: Could not find the Qt platform plugin "windows"`
+
+The Qt platform plugins weren't copied next to `SteveModMakerGUI.exe`. Rebuild with the unified preset as above. If `platforms/qwindows.dll` is still missing, deploy the plugins by hand:
 
 ```powershell
 $gui = ".\release-msvc-unified\Release\SteveModMakerGUI.exe"
 $windeploy = "$env:VCPKG_ROOT\installed\x64-windows-dbg\tools\Qt6\bin\windeployqt.exe"
 if (!(Test-Path $windeploy)) { $windeploy = "$env:VCPKG_ROOT\installed\x64-windows-rel\tools\Qt6\bin\windeployqt.exe" }
 & $windeploy $gui
-```
-
-Then run:
-
-```powershell
 .\release-msvc-unified\Release\SteveModMakerGUI.exe
 ```
 
-### The character select screen still says "Steve"
-
-The names and Boxing Ring message come from `ui/message/msg_name.xmsbt` and `ui/param/database/ui_chara_db.prcx`. Both need a current ARCropolis. Check that the generated folder sits directly in `ultimate/mods/` (not one folder deeper) and that no other mod for the same Steve slot is enabled. The Boxing Ring message appears on the stage's screen during a match intro, which Training mode skips.
-
-### GUI cannot find CLI
-
-`SteveModMakerGUI` expects the CLI binary beside it (`SteveModMaker` or `SteveModMaker.exe`).
-
 ## Credits
 
-- jam1garner: nutexb, bntx, and some code/models
-- itsmeft24: original project and most of the code
+- itsmeft24: the original Windows CLI project and most of the code
+- jam1garner: nutexb, bntx, the outer layer models, and other code
+- nanobuds: help in the Smash Ultimate modding Discord
 - ScanMountGoat: tegra_swizzle
